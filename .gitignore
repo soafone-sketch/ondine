@@ -1,0 +1,11 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+
+# Clés de signature : jamais dans le dépôt
+*.jks
+*.p12
+*.keystore

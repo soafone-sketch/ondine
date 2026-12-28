@@ -1,0 +1,54 @@
+name: Captures
+on:
+  push:
+    branches: [main]
+    paths: ["demo/**"]
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  captures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Outils
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg
+          pip install --break-system-packages uiautomator2 pillow
+      - name: Serveur de démonstration
+        run: |
+          mkdir -p /tmp/nd
+          curl -sSfL https://github.com/navidrome/navidrome/releases/download/v0.58.0/navidrome_0.58.0_linux_amd64.tar.gz | tar xz -C /tmp/nd navidrome
+          python3 demo/serveur.py /tmp/nd
+      - name: Dernier APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for id in $(gh run list --workflow apk.yml --branch main --limit 5 --json databaseId --jq '.[].databaseId'); do
+            if gh run download "$id" -n apk; then mv app-release.apk ondine.apk; break; fi
+          done
+          test -f ondine.apk
+      - name: Parcours de l'app
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            adb install ondine.apk
+            python3 demo/captures.py
+      - name: Enregistrer les captures
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs
+          git commit -qm "Met à jour les captures" || exit 0
+          git pull -q --rebase
+          git push

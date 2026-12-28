@@ -1,0 +1,66 @@
+name: APK
+on:
+  push:
+    branches: [main, master]
+    paths-ignore: ["docs/**", "demo/**", "**.md", ".github/workflows/captures.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installer le code depuis Ondine.zip
+        run: |
+          if [ -f Ondine.zip ]; then
+            unzip -q Ondine.zip -d /tmp/src
+            rm -rf /tmp/src/ondine/.github
+            git rm -q --cached Ondine.zip
+            rm Ondine.zip
+            find . -mindepth 1 -maxdepth 1 ! -name .git ! -name .github ! -name docs -exec rm -rf {} +
+            cp -a /tmp/src/ondine/. .
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -qm "Installe le code depuis Ondine.zip"
+            git push
+          fi
+      - name: Clé de signature
+        env:
+          ONDINE_CLE: ${{ secrets.ONDINE_CLE }}
+        run: |
+          if [ -n "$ONDINE_CLE" ]; then
+            MDP="${ONDINE_CLE%%:*}"
+            echo "::add-mask::$MDP"
+            printf '%s' "${ONDINE_CLE#*:}" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/ondine.p12"
+            keytool -list -keystore "$RUNNER_TEMP/ondine.p12" -storepass "$MDP" -alias ondine > /dev/null
+            echo "ONDINE_KEYSTORE=$RUNNER_TEMP/ondine.p12" >> "$GITHUB_ENV"
+            echo "ONDINE_PASSWORD=$MDP" >> "$GITHUB_ENV"
+          elif [ "$GITHUB_REPOSITORY" = "soafone-sketch/ondine" ]; then
+            echo "SANS_CLE=1" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Pas de secret ONDINE_CLE : l'APK sera signé avec une clé de test, différente à chaque compilation."
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Tests et compilation
+        run: bash ./gradlew --no-daemon testReleaseUnitTest assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: app/build/outputs/apk/release/app-release.apk
+      - name: Pas de clé, pas de publication
+        if: env.SANS_CLE == '1'
+        run: |
+          echo "::error::Le code compile, mais le secret ONDINE_CLE manque (Settings > Secrets and variables > Actions) : rien n'est publié."
+          exit 1
+      - name: Publier l'APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk ondine.apk
+          gh release create "v0.2.${{ github.run_number }}" ondine.apk --title "Ondine 0.2.${{ github.run_number }}" --notes "Télécharge ondine.apk puis ouvre-le sur ton téléphone."
